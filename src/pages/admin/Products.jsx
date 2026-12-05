@@ -1,16 +1,15 @@
 import React, { useEffect, useState } from "react";
 import API from "../../api/api";
 
+const emptyForm = { title: "", description: "", price: "", featured: false };
+
 export default function Products() {
   const [products, setProducts] = useState([]);
-  const [form, setForm] = useState({
-    title: "",
-    description: "",
-    price: "",
-    featured: false,
-  });
+  const [form, setForm] = useState(emptyForm);
   const [imageFile, setImageFile] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [editingId, setEditingId] = useState(null); // NEW
+  const [currentImage, setCurrentImage] = useState(""); // NEW: preview of existing image
 
   useEffect(() => {
     load();
@@ -25,32 +24,69 @@ export default function Products() {
     }
   }
 
-  async function create(e) {
+  function resetForm() {
+    setForm(emptyForm);
+    setImageFile(null);
+    setEditingId(null);
+    setCurrentImage("");
+  }
+
+  // NEW: fill the form with the product being edited
+  function startEdit(p) {
+    setEditingId(p._id);
+    setForm({
+      title: p.title || "",
+      description: p.description || "",
+      price: p.price ?? "",
+      featured: !!p.featured,
+    });
+    setImageFile(null);
+    setCurrentImage(p.image || "");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  // CHANGED: handles both create and update
+  async function submit(e) {
     e.preventDefault();
-    if (!form.title || !form.description || !form.price || !imageFile) {
-      alert("Please fill all fields and select an image.");
+
+    if (!form.title || !form.description || !form.price) {
+      alert("Please fill all fields.");
+      return;
+    }
+    // image is required only when creating
+    if (!editingId && !imageFile) {
+      alert("Please select an image.");
       return;
     }
 
     const formData = new FormData();
     Object.entries(form).forEach(([key, value]) => formData.append(key, value));
-    formData.append("image", imageFile);
+    if (imageFile) formData.append("image", imageFile);
 
     try {
       setLoading(true);
-      const res = await API.post("/admin/product", formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
 
-      setProducts([res.data.product, ...products]);
-      setForm({ title: "", description: "", price: "", featured: false });
-      setImageFile(null);
-      setLoading(false);
-      alert("✅ Product created successfully");
+      if (editingId) {
+        const res = await API.put(`/admin/product/${editingId}`, formData, {
+          headers: { "Content-Type": "multipart/form-data" },
+        });
+        // backend returns the updated product directly
+        setProducts(products.map((p) => (p._id === editingId ? res.data : p)));
+        alert("✅ Product updated successfully");
+      } else {
+        const res = await API.post("/admin/product", formData, {
+          headers: { "Content-Type": "multipart/form-data" },
+        });
+        setProducts([res.data.product, ...products]);
+        alert("✅ Product created successfully");
+      }
+
+      resetForm();
     } catch (e) {
       console.error(e);
+      alert(editingId ? "❌ Update failed" : "❌ Create failed");
+    } finally {
       setLoading(false);
-      alert("❌ Create failed");
     }
   }
 
@@ -59,6 +95,7 @@ export default function Products() {
     try {
       await API.delete(`/admin/product/${id}`);
       setProducts(products.filter((p) => p._id !== id));
+      if (editingId === id) resetForm();
     } catch (e) {
       console.error(e);
       alert("Delete failed");
@@ -71,13 +108,13 @@ export default function Products() {
         Manage Products
       </h2>
 
-      {/* Create Form */}
+      {/* Create / Edit Form */}
       <form
-        onSubmit={create}
+        onSubmit={submit}
         className="bg-gray-900 border border-gray-800 p-5 sm:p-6 rounded-2xl shadow-md mb-10 max-w-3xl mx-auto"
       >
         <h3 className="text-xl font-semibold mb-4 text-center sm:text-left text-orange-400">
-          Add New Product
+          {editingId ? "Edit Product" : "Add New Product"}
         </h3>
 
         <div className="grid gap-4">
@@ -106,8 +143,18 @@ export default function Products() {
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div className="w-full sm:w-auto">
               <label className="text-sm text-gray-400 block mb-1">
-                Upload Image
+                {editingId ? "Replace Image (optional)" : "Upload Image"}
               </label>
+
+              {/* NEW: show current image while editing */}
+              {editingId && currentImage && !imageFile && (
+                <img
+                  src={currentImage}
+                  alt="Current"
+                  className="h-20 w-20 object-cover rounded-lg mb-2 border border-gray-700"
+                />
+              )}
+
               <input
                 type="file"
                 accept="image/*"
@@ -128,13 +175,29 @@ export default function Products() {
             </label>
           </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="mt-3 bg-orange-600 hover:bg-orange-500 disabled:bg-gray-600 text-white font-semibold py-2 rounded-lg transition-all"
-          >
-            {loading ? "Uploading..." : "Create Product"}
-          </button>
+          <div className="flex gap-3 mt-3">
+            <button
+              type="submit"
+              disabled={loading}
+              className="flex-1 bg-orange-600 hover:bg-orange-500 disabled:bg-gray-600 text-white font-semibold py-2 rounded-lg transition-all"
+            >
+              {loading
+                ? "Saving..."
+                : editingId
+                ? "Update Product"
+                : "Create Product"}
+            </button>
+
+            {editingId && (
+              <button
+                type="button"
+                onClick={resetForm}
+                className="px-5 bg-gray-700 hover:bg-gray-600 text-white font-semibold py-2 rounded-lg transition-all"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
         </div>
       </form>
 
@@ -159,7 +222,14 @@ export default function Products() {
                 ₹{p.price}
               </p>
 
-              <div className="flex justify-end mt-auto pt-4">
+              <div className="flex justify-end gap-2 mt-auto pt-4">
+                {/* NEW: Edit button */}
+                <button
+                  onClick={() => startEdit(p)}
+                  className="bg-blue-600 hover:bg-blue-700 px-4 py-1.5 rounded-lg text-sm font-semibold transition"
+                >
+                  Edit
+                </button>
                 <button
                   onClick={() => remove(p._id)}
                   className="bg-red-600 hover:bg-red-700 px-4 py-1.5 rounded-lg text-sm font-semibold transition"
